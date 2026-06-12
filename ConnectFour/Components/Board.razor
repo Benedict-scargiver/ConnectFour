@@ -1,0 +1,244 @@
+@inject GameState State
+@using System.Drawing
+@using System.Timers
+@implements IDisposable
+
+<HeadContent>
+   <style>
+         :root {
+            --board-bg:
+               @ColorTranslator.ToHtml(BoardColor)
+            ;
+            --player1:
+               @ColorTranslator.ToHtml(Player1Color)
+            ;
+            --player2:
+               @ColorTranslator.ToHtml(Player2Color)
+            ;
+         }
+   </style>
+</HeadContent>
+
+<nav>
+   @for (byte i = 0; i < 7; i++)
+   {
+      var col = i;
+      <span title="Click to play a piece" @onclick="() => PlayPiece(col)">🔽</span>
+   }
+</nav>
+
+<article>
+   @winnerMessage
+   <button @onclick="StartGame" disabled="@gameStarted">Start game</button>
+   <button style="@ResetStyle" @onclick="ResetGame">Reset the game</button>
+   <br />
+   <span class="alert-danger">@errorMessage</span>
+   <span class="alert-info">@CurrentTurn</span>
+   <span class="alert-warning">@TimerLabel</span>
+</article>
+
+<div>
+   <div class="board">
+
+      @for (var i = 0; i < 42; i++)
+      {
+         <span class="container">
+            <span></span>
+         </span>
+      }
+      
+   </div>
+   @for (var i = 0; i < 42; i++)
+      {
+         <span class="@pieces[i]"></span>
+      }
+
+</div>
+
+@code {
+   private const int TurnSeconds = 20;
+   private string[] pieces = new string[42];
+   private Timer? turnTimer;
+   private int timeLeft = TurnSeconds;
+   private bool gameStarted;
+   private readonly Random random = new();
+
+   private string TimerLabel => !gameStarted
+      ? "Press Start game to begin the timer."
+      : winnerMessage == string.Empty
+         ? $"⏱️ {timeLeft}s left for Player {State.PlayerTurn}"
+         : "⏱️ Timer paused";
+
+   private void PlayPiece(byte col)
+   {
+      if (!gameStarted)
+      {
+         errorMessage = "Press Start game to begin the match.";
+         return;
+      }
+
+      errorMessage = string.Empty;
+      try
+      {
+         var player = State.PlayerTurn;
+         var turn = State.CurrentTurn;
+         var landingRow = State.PlayPiece(col);
+         pieces[turn] = $"player{player} col{col} drop{landingRow}";
+
+         UpdateWinnerMessage();
+
+         if (winnerMessage == string.Empty)
+         {
+            StartTurnTimer();
+         }
+         else
+         {
+            StopTurnTimer();
+         }
+      }
+      catch (ArgumentException ex)
+      {
+         errorMessage = ex.Message;
+      }
+   }
+
+   private void UpdateWinnerMessage()
+   {
+      var winState = State.CheckForWin();
+      if (winState != GameState.WinState.No_Winner)
+      {
+         State.RecordGameResult(winState);
+      }
+
+      winnerMessage = winState switch
+      {
+         GameState.WinState.Player1_Wins => "Player 1 Wins!",
+         GameState.WinState.Player2_Wins => "Player 2 Wins!",
+         GameState.WinState.Tie => "It's a tie!",
+         _ => ""
+      };
+   }
+
+   private void StartTurnTimer()
+   {
+      if (!gameStarted)
+      {
+         return;
+      }
+
+      StopTurnTimer();
+      timeLeft = TurnSeconds;
+
+      turnTimer = new Timer(1000);
+      turnTimer.Elapsed += OnTurnTimerTick;
+      turnTimer.AutoReset = true;
+      turnTimer.Enabled = true;
+   }
+
+   private void StopTurnTimer()
+   {
+      if (turnTimer is null)
+      {
+         return;
+      }
+
+      turnTimer.Stop();
+      turnTimer.Elapsed -= OnTurnTimerTick;
+      turnTimer.Dispose();
+      turnTimer = null;
+   }
+
+   private void OnTurnTimerTick(object? sender, ElapsedEventArgs e)
+   {
+      if (!gameStarted || winnerMessage != string.Empty)
+      {
+         StopTurnTimer();
+         return;
+      }
+
+      if (timeLeft > 1)
+      {
+         timeLeft--;
+         _ = InvokeAsync(StateHasChanged);
+         return;
+      }
+
+      _ = InvokeAsync(() =>
+      {
+         StopTurnTimer();
+
+         if (winnerMessage != string.Empty)
+         {
+            return;
+         }
+
+         var automaticColumn = FindAutomaticMove();
+         if (automaticColumn < 0)
+         {
+            return;
+         }
+
+         PlayPiece((byte)automaticColumn);
+      });
+   }
+
+   private int FindAutomaticMove()
+   {
+      var availableColumns = Enumerable.Range(0, 7)
+         .Where(col => State.TheBoard[col] == 0)
+         .ToList();
+
+      return availableColumns.Count == 0
+         ? -1
+         : availableColumns[random.Next(availableColumns.Count)];
+   }
+
+   private string winnerMessage = string.Empty;
+   private string errorMessage = string.Empty;
+
+   private string CurrentTurn => (winnerMessage == string.Empty) ? $"Player {State.PlayerTurn}'s Turn" : "";
+   private string ResetStyle => (winnerMessage == string.Empty) ? "display: none;" : "";
+
+   [Parameter]
+   public Color BoardColor { get; set; } = ColorTranslator.FromHtml("yellow");
+
+   [Parameter]
+   public Color Player1Color { get; set; } = ColorTranslator.FromHtml("red");
+
+   [Parameter]
+   public Color Player2Color { get; set; } = ColorTranslator.FromHtml("blue");
+
+   protected override void OnInitialized()
+   {
+      State.ResetBoard();
+      gameStarted = false;
+      timeLeft = TurnSeconds;
+   }
+
+   private void StartGame()
+   {
+      StopTurnTimer();
+      State.ResetBoard();
+      winnerMessage = string.Empty;
+      errorMessage = string.Empty;
+      pieces = new string[42];
+      gameStarted = true;
+      StartTurnTimer();
+   }
+
+   void ResetGame()
+   {
+      StopTurnTimer();
+      State.ResetBoard();
+      gameStarted = false;
+      timeLeft = TurnSeconds;
+      winnerMessage = string.Empty;
+      errorMessage = string.Empty;
+      pieces = new string[42];
+   }
+
+   public void Dispose()
+   {
+      StopTurnTimer();
+   }
+}
